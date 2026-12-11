@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.venv/
+build/
+dist/
+backups/
+*.bak.py
+ffmpeg.exe
+stream_ios_*.mp4
+*.flv
+*.mp4
+*.wav

@@ -1,0 +1,6 @@
+# Dependências empacotadas (venv embutido no .deb / criado pelo instalar.sh)
+PySide6-Essentials>=6.6
+opencv-python-headless>=4.8
+numpy>=1.26
+Pillow>=10
+mss>=9

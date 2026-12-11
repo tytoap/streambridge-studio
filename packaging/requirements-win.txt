@@ -1,0 +1,8 @@
+# Dependências do build Windows (GitHub Actions + PyInstaller)
+PySide6-Essentials>=6.6
+opencv-python-headless>=4.8
+numpy>=1.26
+Pillow>=10
+mss>=9
+pyinstaller>=6.0
+imageio-ffmpeg>=0.5

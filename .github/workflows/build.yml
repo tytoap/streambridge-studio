@@ -1,0 +1,82 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    name: Windows (.exe portátil)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Dependências
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r packaging/requirements-win.txt
+      - name: FFmpeg embutido (imageio-ffmpeg)
+        shell: bash
+        run: python -c "import imageio_ffmpeg, shutil; shutil.copy(imageio_ffmpeg.get_ffmpeg_exe(), 'ffmpeg.exe'); print('ffmpeg.exe pronto')"
+      - name: PyInstaller (one-dir, janela)
+        shell: bash
+        run: |
+          pyinstaller --noconfirm --clean --windowed \
+            --name StreamBridgeStudio \
+            --icon packaging/streambridge.ico \
+            --add-data "ffmpeg.exe;." \
+            --collect-all PySide6 \
+            --collect-binaries cv2 \
+            --collect-submodules mss \
+            streambridge_studio_ios_pyside6.py
+      - name: ZIP portátil
+        shell: bash
+        run: |
+          python - <<'PY'
+          import shutil
+          shutil.make_archive("StreamBridgeStudio-windows", "zip", root_dir="dist", base_dir="StreamBridgeStudio")
+          print("zip pronto")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StreamBridgeStudio-windows
+          path: StreamBridgeStudio-windows.zip
+      - name: Release (publicar na tag)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: StreamBridgeStudio-windows.zip
+          generate_release_notes: true
+
+  linux:
+    name: Linux (.deb + tarball)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build .deb + tarball portátil
+        run: ./packaging/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StreamBridgeStudio-linux
+          path: dist/*
+      - name: Release (publicar na tag)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
