@@ -1479,22 +1479,75 @@ class StreamBridgeIosApp(QMainWindow):
                         resultado["input"].append(nome)
                     elif secao in ("audio", "video"):
                         resultado[secao].append(nome)
-                    else:
+                    elif kind == "dshow":
                         resultado["audio"].append(nome)
+                    # wasapi sem classificação: fica só em "all" (fallback trata)
             except Exception:
                 pass
         cache[kind] = resultado
         return resultado
 
+    def _win_endpoint_names(self, capture: bool):
+        """Nomes amigáveis WASAPI via registro (fallback de enumeração no Windows)."""
+        try:
+            import winreg
+        except Exception:
+            return []
+        chave = "Capture" if capture else "Render"
+        nomes = []
+        try:
+            base = winreg.OpenKey(
+                winreg.HKEY_LOCAL_MACHINE,
+                rf"SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Device\{chave}")
+            i = 0
+            while True:
+                try:
+                    sub = winreg.EnumKey(base, i)
+                except OSError:
+                    break
+                i += 1
+                try:
+                    dev = winreg.OpenKey(base, sub)
+                    estado, _ = winreg.QueryValueEx(dev, "DeviceState")
+                    if estado != 1:
+                        continue
+                    props = winreg.OpenKey(dev, "Properties")
+                    nome, _ = winreg.QueryValueEx(
+                        props, "{b3f8fa53-0004-438e-9003-51a46e139bfc},6")
+                    if nome:
+                        nomes.append(nome)
+                except Exception:
+                    continue
+        except Exception:
+            pass
+        return nomes
+
     def _win_mic_device(self):
         lst = self._win_list_devices("dshow")["audio"]
         if not lst:
             lst = self._win_list_devices("wasapi")["input"]
+        if not lst:
+            lst = self._win_endpoint_names(capture=True)
         return lst[0] if lst else None
+
+    def _win_mic_spec(self):
+        """(kind, nome) p/ gravar o mic no Windows: DirectShow ou WASAPI."""
+        lst = self._win_list_devices("dshow")["audio"]
+        if lst:
+            return ("dshow", lst[0])
+        lst = self._win_list_devices("wasapi")["input"] or self._win_endpoint_names(capture=True)
+        if lst:
+            return ("wasapi", lst[0])
+        return None
 
     def _win_speakers(self):
         res = self._win_list_devices("wasapi")
-        return res["output"] or res["all"]
+        if res["output"]:
+            return res["output"]
+        resto = [n for n in res["all"] if n not in res["input"]]
+        if resto:
+            return resto
+        return self._win_endpoint_names(capture=False) or res["all"]
 
     def _win_speaker_names_for_choice(self):
         speakers = self._win_speakers()
@@ -1976,11 +2029,11 @@ class StreamBridgeIosApp(QMainWindow):
             audio_specs = []  # [(tipo, nome, eh_microfone)]
             if self.mic_active:
                 if sys.platform == "win32":
-                    dev_mic = self._win_mic_device()
-                    if dev_mic:
-                        audio_specs.append(("dshow", dev_mic, True))
+                    spec_mic = self._win_mic_spec()
+                    if spec_mic:
+                        audio_specs.append((spec_mic[0], spec_mic[1], True))
                     else:
-                        self.log("Nenhum microfone (DirectShow) encontrado neste Windows.", "#FFD60A")
+                        self.log("Nenhum microfone encontrado neste Windows.", "#FFD60A")
                 else:
                     audio_specs.append(("pulse", self._pulse_source_name(), True))
             if self.sys_audio_active and sys.platform == "win32":
