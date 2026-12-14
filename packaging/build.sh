@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 APP="streambridge_studio_ios_pyside6.py"
-VERSION="${VERSION:-1.0.0}"
+VERSION="${VERSION:-1.0.1}"
 ARCH="$(dpkg --print-architecture 2>/dev/null || echo amd64)"
 STAGE="build/debroot"
 DIST="dist"
