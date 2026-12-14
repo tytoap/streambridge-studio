@@ -30,6 +30,40 @@ jobs:
       - name: FFmpeg embutido (imageio-ffmpeg)
         shell: bash
         run: python -c "import imageio_ffmpeg, shutil; shutil.copy(imageio_ffmpeg.get_ffmpeg_exe(), 'ffmpeg.exe'); print('ffmpeg.exe pronto')"
+      - name: Smoke de áudio Windows (diagnóstico — não bloqueia o build)
+        shell: bash
+        continue-on-error: true
+        run: |
+          python - <<'PY'
+          import subprocess, re
+          ff = "./ffmpeg.exe"
+          def listar(kind):
+              r = subprocess.run([ff, "-hide_banner", "-list_devices", "true", "-f", kind, "-i", "dummy"],
+                                 capture_output=True, text=True, timeout=30)
+              texto = (r.stderr or "") + (r.stdout or "")
+              nomes = re.findall(r'"([^"]+)"\s*\(([^)]+)\)', texto)
+              print(f"--- dispositivos {kind}: {nomes}")
+              return nomes
+          def tentar(desc, args):
+              r = subprocess.run([ff, "-hide_banner", "-loglevel", "error"] + args + ["-t", "2", "-f", "null", "NUL"],
+                                 capture_output=True, text=True, timeout=30)
+              print(f"captura {desc}: rc={r.returncode} {'OK' if r.returncode == 0 else 'FALHOU'}")
+              if r.returncode != 0:
+                  print((r.stderr or "")[-300:])
+          try:
+              mics = [n for n, t in listar("dshow") if "audio" in t.lower()]
+              spks = [n for n, t in listar("wasapi") if any(k in t.lower() for k in ("out", "render", "speaker"))]
+              if mics:
+                  tentar(f"mic dshow ({mics[0]})", ["-f", "dshow", "-i", f"audio={mics[0]}"])
+              else:
+                  print("mic dshow: nenhum dispositivo de audio neste runner")
+              if spks:
+                  tentar(f"wasapi loopback ({spks[0]})", ["-f", "wasapi", "-i", spks[0]])
+              else:
+                  print("wasapi: nenhum endpoint de saida neste runner")
+          except Exception as e:
+              print("smoke erro:", e)
+          PY
       - name: PyInstaller (one-dir, janela)
         shell: bash
         run: |

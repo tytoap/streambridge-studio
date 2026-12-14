@@ -39,7 +39,7 @@ O build Windows (PyInstaller) roda no GitHub Actions (`.github/workflows/build.y
 
 ## Limitações por plataforma
 
-- **Áudio do navegador por app/sistema e microfone via PulseAudio/PipeWire: só Linux.** No Windows entram vídeo (tela via `mss`, câmera, mídia) e a trilha de áudio da mídia; microfone/navegador via WASAPI é o próximo passo.
+- **Áudio por app específico** (isolar só a aba do Meet, por exemplo) **só no Linux** (sink virtual do PipeWire). No Windows, microfone (DirectShow) e som do navegador/player (WASAPI loopback da saída escolhida) funcionam, mas sem isolamento por aba.
 - Captura de janela isolada via `x11grab`: só X11 (Wayland usa a captura de monitor via `mss`/fallback).
 
 ## Licença

@@ -748,7 +748,7 @@ class StreamBridgeIosApp(QMainWindow):
         self.btn_refresh_sink.setFixedWidth(38)
         self.btn_refresh_sink.setToolTip("Atualizar lista de saídas/apps tocando")
         self.btn_refresh_sink.setCursor(Qt.PointingHandCursor)
-        self.btn_refresh_sink.clicked.connect(lambda: self._refresh_sink_combo())
+        self.btn_refresh_sink.clicked.connect(self._on_refresh_sink_clicked)
         sink_row.addWidget(self.btn_refresh_sink)
         aud_layout.addLayout(sink_row)
 
@@ -1437,6 +1437,106 @@ class StreamBridgeIosApp(QMainWindow):
             pass
         return "@DEFAULT_SOURCE@"
 
+    # ------------------------------------------------------------------
+    # Áudio no Windows: microfone via DirectShow, som do navegador/player
+    # via WASAPI loopback do endpoint de saída (mesmo grafo de mixagem).
+    # ------------------------------------------------------------------
+    def _win_list_devices(self, kind: str):
+        cache = getattr(self, "_win_devices_cache", None)
+        if cache is None:
+            self._win_devices_cache = cache = {}
+        if kind in cache:
+            return cache[kind]
+        resultado = {"audio": [], "video": [], "output": [], "input": [], "all": []}
+        if self.ffmpeg_path:
+            try:
+                r = subprocess.run(
+                    [self.ffmpeg_path, "-hide_banner", "-list_devices", "true",
+                     "-f", kind, "-i", "dummy"],
+                    capture_output=True, text=True, timeout=15)
+                texto = (r.stderr or "") + (r.stdout or "")
+                secao = None
+                for linha in texto.splitlines():
+                    low = linha.lower()
+                    if "audio devices" in low:
+                        secao = "audio"
+                    elif "video devices" in low:
+                        secao = "video"
+                    m = re.search(r'"([^"]+)"\s*\(([^)]+)\)', linha)
+                    if not m:
+                        continue
+                    nome, tipo = m.group(1), m.group(2).lower()
+                    if nome in resultado["all"]:
+                        continue
+                    resultado["all"].append(nome)
+                    if "audio" in tipo:
+                        resultado["audio"].append(nome)
+                    elif "video" in tipo:
+                        resultado["video"].append(nome)
+                    elif "out" in tipo or "render" in tipo or "speaker" in tipo:
+                        resultado["output"].append(nome)
+                    elif "in" in tipo or "capture" in tipo or "mic" in tipo:
+                        resultado["input"].append(nome)
+                    elif secao in ("audio", "video"):
+                        resultado[secao].append(nome)
+                    else:
+                        resultado["audio"].append(nome)
+            except Exception:
+                pass
+        cache[kind] = resultado
+        return resultado
+
+    def _win_mic_device(self):
+        lst = self._win_list_devices("dshow")["audio"]
+        if not lst:
+            lst = self._win_list_devices("wasapi")["input"]
+        return lst[0] if lst else None
+
+    def _win_speakers(self):
+        res = self._win_list_devices("wasapi")
+        return res["output"] or res["all"]
+
+    def _win_speaker_names_for_choice(self):
+        speakers = self._win_speakers()
+        escolha = self.sys_sink_choice
+        if escolha == "all":
+            return list(speakers)
+        if isinstance(escolha, str) and escolha in speakers:
+            return [escolha]
+        return speakers[:1]
+
+    def _mic_display_name(self):
+        if sys.platform == "win32":
+            return self._win_mic_device() or "microfone não encontrado"
+        return self._pulse_source_name()
+
+    def _sys_source_names_for_log(self):
+        if sys.platform == "win32":
+            return self._win_speaker_names_for_choice()
+        return self._sys_monitor_names()
+
+    def _refresh_sink_combo_windows(self):
+        speakers = self._win_speakers()
+        self.combo_sink.blockSignals(True)
+        self.combo_sink.clear()
+        if not speakers:
+            self.combo_sink.addItem("Nenhuma saída WASAPI encontrada", "__none__")
+            try:
+                self.combo_sink.model().item(0).setEnabled(False)
+            except Exception:
+                pass
+        else:
+            for nome in speakers:
+                self.combo_sink.addItem(nome, nome)
+            self.combo_sink.addItem("Todas as saídas", "all")
+        sel = 0
+        for i in range(self.combo_sink.count()):
+            if self.combo_sink.itemData(i) == self.sys_sink_choice:
+                sel = i
+                break
+        self.combo_sink.setCurrentIndex(sel)
+        self.combo_sink.blockSignals(False)
+
     def _pulse_monitor_name(self):
         try:
             out = subprocess.check_output(
@@ -1632,6 +1732,9 @@ class StreamBridgeIosApp(QMainWindow):
         return n.replace("_", " ").replace("-", " ").strip() or name
 
     def _refresh_sink_combo(self):
+        if sys.platform == "win32":
+            self._refresh_sink_combo_windows()
+            return
         sinks = self._list_sinks()
         padrao = ""
         try:
@@ -1677,9 +1780,14 @@ class StreamBridgeIosApp(QMainWindow):
                 break
         self.combo_sink.blockSignals(False)
 
+    def _on_refresh_sink_clicked(self):
+        if hasattr(self, "_win_devices_cache"):
+            self._win_devices_cache = {}
+        self._refresh_sink_combo()
+
     def _on_sink_changed(self, _index: int):
         dados = self.combo_sink.currentData()
-        if dados and dados != "__sep__":
+        if dados and dados not in ("__sep__", "__none__"):
             # str: "default"/"all"/nome do sink; tuple ("app", pid, media): app específico
             self.sys_sink_choice = dados
         if self.sys_audio_active:
@@ -1722,7 +1830,7 @@ class StreamBridgeIosApp(QMainWindow):
         self.mic_active = not self.mic_active
         self._refresh_audio_buttons()
         if self.mic_active:
-            self.log(f"Microfone LIGADO (vai ao ar): {self._pulse_source_name()}", "#30D158")
+            self.log(f"Microfone LIGADO (vai ao ar): {self._mic_display_name()}", "#30D158")
         else:
             self.log("Microfone DESLIGADO (não vai ao ar).")
         self._audio_changed_restart("Microfone")
@@ -1731,7 +1839,7 @@ class StreamBridgeIosApp(QMainWindow):
         self.sys_audio_active = not self.sys_audio_active
         if self.sys_audio_active:
             self._refresh_sink_combo()
-            mons = self._sys_monitor_names()
+            mons = self._sys_source_names_for_log()
             self._refresh_audio_buttons()
             self.log(f"Navegador/Player LIGADO (vai ao ar): {', '.join(mons) if mons else 'monitor não encontrado'}", "#30D158")
         else:
@@ -1864,11 +1972,25 @@ class StreamBridgeIosApp(QMainWindow):
             self._sent_last_n = 0
             kind, vaapi_dev = self._resolve_encoder()
 
-            # --- Fontes de áudio reais (mic e/ou som do sistema via Pulse) ---
+            # --- Fontes de áudio reais (Linux: Pulse/PipeWire; Windows: DirectShow/WASAPI) ---
             audio_specs = []  # [(tipo, nome, eh_microfone)]
             if self.mic_active:
-                audio_specs.append(("pulse", self._pulse_source_name(), True))
-            if self.sys_audio_active:
+                if sys.platform == "win32":
+                    dev_mic = self._win_mic_device()
+                    if dev_mic:
+                        audio_specs.append(("dshow", dev_mic, True))
+                    else:
+                        self.log("Nenhum microfone (DirectShow) encontrado neste Windows.", "#FFD60A")
+                else:
+                    audio_specs.append(("pulse", self._pulse_source_name(), True))
+            if self.sys_audio_active and sys.platform == "win32":
+                nomes_spk = self._win_speaker_names_for_choice()
+                if nomes_spk:
+                    for nome_spk in nomes_spk:
+                        audio_specs.append(("wasapi", nome_spk, False))
+                else:
+                    self.log("Nenhuma saída WASAPI encontrada p/ capturar o som do navegador/player.", "#FFD60A")
+            elif self.sys_audio_active:
                 mons = []
                 escolha = self.sys_sink_choice
                 if isinstance(escolha, tuple) and escolha[0] == "app":
@@ -1892,7 +2014,7 @@ class StreamBridgeIosApp(QMainWindow):
                 audio_specs.append(("file", self.media_file_path, False))
             if not audio_specs:
                 audio_specs.append(("silence", "anullsrc=channel_layout=stereo:sample_rate=44100", False))
-            audio_active = audio_specs[0][0] in ("pulse", "file")
+            audio_active = audio_specs[0][0] in ("pulse", "file", "dshow", "wasapi")
             if audio_specs[0][0] == "silence":
                 audio_desc = "silêncio (ative Mic/Sistema/Áudio Mídia)"
             else:
@@ -1961,6 +2083,10 @@ class StreamBridgeIosApp(QMainWindow):
                 cmd += ["-thread_queue_size", "512"]
                 if a_kind == "pulse":
                     cmd += ["-f", "pulse", "-i", a_name]
+                elif a_kind == "dshow":
+                    cmd += ["-f", "dshow", "-i", f"audio={a_name}"]
+                elif a_kind == "wasapi":
+                    cmd += ["-f", "wasapi", "-i", a_name]
                 elif a_kind == "file":
                     # Trilha do arquivo de mídia em loop (sincroniza com o loop
                     # de vídeo do compositor, que também reinicia o arquivo).
